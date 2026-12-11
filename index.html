@@ -1,0 +1,152 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pixel Flow Image Generator</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- ONNX Runtime Web CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
+    <style>
+        /* Keep the 32x32 canvas crisp and pixel-perfect when upscaled */
+        canvas {
+            image-rendering: -moz-crisp-edges;
+            image-rendering: -webkit-crisp-edges;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col items-center py-10 px-4">
+
+    <header class="max-w-xl w-full text-center mb-6">
+        <h1 class="text-4xl font-extrabold tracking-tight text-indigo-400 mb-2">Pixel Flow Generator</h1>
+        <p class="text-slate-400">Generate 32x32 CIFAR-100 images in real-time right in your browser using ONNX Runtime Web.</p>
+    </header>
+
+    <!-- Model loading progress -->
+    <div id="model-load-panel" class="max-w-xl w-full mb-8 bg-slate-800/70 border border-slate-700 rounded-xl px-4 py-3 shadow-lg">
+        <div class="flex justify-between items-center text-xs font-mono mb-2">
+            <span id="model-load-status" class="text-indigo-300">Loading model...</span>
+            <span id="model-load-time" class="text-slate-400">0.0s</span>
+        </div>
+        <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden">
+            <div id="model-load-bar" class="h-full w-0 bg-indigo-500 transition-[width] duration-150 ease-out"></div>
+        </div>
+        <div class="flex justify-between items-center text-[11px] font-mono text-slate-500 mt-1.5">
+            <span id="model-load-bytes">0.0 / 0.0 MB</span>
+            <span id="model-load-pct">0%</span>
+        </div>
+    </div>
+
+    <main class="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 gap-8 bg-slate-800 p-6 rounded-2xl shadow-xl border border-slate-700">
+        
+        <!-- Controls Section -->
+        <section class="flex flex-col gap-5">
+            <div>
+                <label for="class-select" class="block text-sm font-semibold text-slate-300 mb-2">Select Target Class</label>
+                <select id="class-select" class="w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <!-- Options will be populated by main.js -->
+                </select>
+            </div>
+
+            <div>
+                <div class="flex justify-between mb-2">
+                    <label for="steps-range" class="text-sm font-semibold text-slate-300">Integration Steps</label>
+                    <span id="steps-val" class="text-sm font-mono text-indigo-400">50</span>
+                </div>
+                <input type="range" id="steps-range" min="10" max="100" value="50" step="5" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500">
+            </div>
+
+            <div>
+                <div class="flex justify-between mb-2">
+                    <label for="guidance-range" class="text-sm font-semibold text-slate-300">Classifier-Free Guidance (CFG)</label>
+                    <span id="guidance-val" class="text-sm font-mono text-indigo-400">2.0</span>
+                </div>
+                <input type="range" id="guidance-range" min="1.0" max="4.0" value="2.0" step="0.1" class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500">
+            </div>
+
+            <div>
+                <label for="seed-input" class="block text-sm font-semibold text-slate-300 mb-2">Random Seed</label>
+                <input type="number" id="seed-input" value="42" class="w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            </div>
+
+            <button id="generate-btn" class="w-full py-3 px-6 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white font-bold rounded-xl shadow-lg transition duration-150 ease-in-out transform hover:-translate-y-0.5 mt-2">
+                Generate Pattern
+            </button>
+        </section>
+
+        <!-- Output Canvas Section -->
+        <section class="flex flex-col items-center justify-center border-t md:border-t-0 md:border-l border-slate-700 pt-6 md:pt-0 md:pl-8">
+            <div id="gen-status" class="text-xs font-mono text-slate-400 mb-3">Ready</div>
+            <div class="relative bg-slate-950 p-4 rounded-xl border border-slate-700 shadow-inner flex items-center justify-center">
+                <!-- 32x32 canvas displayed at 256x256 -->
+                <canvas id="output-canvas" width="32" height="32" class="w-[256px] h-[256px] rounded bg-slate-900"></canvas>
+                
+                <!-- Generation Progress Overlay -->
+                <div id="loader-overlay" class="absolute inset-0 bg-slate-950/80 rounded-xl flex flex-col items-center justify-center hidden">
+                    <svg class="animate-spin h-8 w-8 text-indigo-500 mb-2" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span class="text-xs text-indigo-300 font-mono">Generating image...</span>
+                </div>
+            </div>
+            <span class="text-xs text-slate-500 mt-4">Generated Resolution: 32 x 32 (Upscaled via CSS)</span>
+        </section>
+
+    </main>
+
+    <!-- Load main script containing logic and runtime hooks -->
+    <script src="main.js"></script>
+
+    <script>
+        // Interactive UI Listeners
+        const stepsRange = document.getElementById('steps-range');
+        const stepsVal = document.getElementById('steps-val');
+        stepsRange.addEventListener('input', (e) => stepsVal.textContent = e.target.value);
+
+        const guidanceRange = document.getElementById('guidance-range');
+        const guidanceVal = document.getElementById('guidance-val');
+        guidanceRange.addEventListener('input', (e) => guidanceVal.textContent = parseFloat(e.target.value).toFixed(1));
+
+        // Populate Dropdown Options
+        window.addEventListener('DOMContentLoaded', () => {
+            const select = document.getElementById('class-select');
+            CIFAR100_CLASSES.forEach(name => {
+                const opt = document.createElement('option');
+                opt.value = name;
+                opt.textContent = name.charAt(0).toUpperCase() + name.slice(1).replace('_', ' ');
+                if (name === 'lion') opt.selected = true;
+                select.appendChild(opt);
+            });
+        });
+
+        // Handle Generation Event Trigger
+        const generateBtn = document.getElementById('generate-btn');
+        const loaderOverlay = document.getElementById('loader-overlay');
+
+        generateBtn.addEventListener('click', async () => {
+            // Hide the overlay so the per-step frames are visible on the canvas
+            loaderOverlay.classList.add('hidden');
+            generateBtn.disabled = true;
+
+            const cls = document.getElementById('class-select').value;
+            const steps = parseInt(stepsRange.value);
+            const guidance = parseFloat(guidanceRange.value);
+            const seed = parseInt(document.getElementById('seed-input').value) || 42;
+
+            try {
+                await generateImage(cls, steps, guidance, seed, 'output-canvas');
+            } catch (err) {
+                console.error(err);
+            } finally {
+                loaderOverlay.classList.add('hidden');
+                generateBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>

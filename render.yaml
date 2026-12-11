@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: pixel-flow
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
